@@ -61,6 +61,7 @@ fun KutdaxApp() {
         context.getSharedPreferences("kutdax_local", android.content.Context.MODE_PRIVATE)
             .edit().putBoolean("order_placed", orderPlaced).apply()
     }
+    var deliveryAddress by remember { mutableStateOf(context.getSharedPreferences("kutdax_local", android.content.Context.MODE_PRIVATE).getString("delivery_address", "") ?: "") }
     var role by remember { mutableStateOf("Customer") }
     val categories = listOf("All", "Vegetables", "Fruits", "Dairy", "Bakery", "Staples")
     val visible = products.filter {
@@ -91,10 +92,12 @@ fun KutdaxApp() {
         ) { padding ->
             when (screen) {
                 "Shop" -> ShopScreen(padding, categories, category, { category = it }, searchQuery, { searchQuery = it }, visible, cart, ::changeQty)
-                "Cart" -> CartScreen(padding, products, cart, total, ::changeQty) {
+                "Cart" -> CartScreen(padding, products, cart, total, deliveryAddress, { deliveryAddress = it }, ::changeQty) {
+                    context.getSharedPreferences("kutdax_local", android.content.Context.MODE_PRIVATE)
+                        .edit().putString("delivery_address", deliveryAddress.trim()).apply()
                     orderPlaced = true; cart = emptyMap(); screen = "Orders"
                 }
-                "Orders" -> OrdersScreen(padding, orderPlaced)
+                "Orders" -> OrdersScreen(padding, orderPlaced, deliveryAddress)
                 else -> DashboardScreen(padding, role, { role = it })
             }
         }
@@ -170,6 +173,7 @@ private fun ProductRow(p: Product, qty: Int, onQty: (Int, Int) -> Unit) {
 
 @Composable
 private fun CartScreen(padding: PaddingValues, products: List<Product>, cart: Map<Int, Int>, total: Int,
+                       deliveryAddress: String, onAddressChange: (String) -> Unit,
                        onQty: (Int, Int) -> Unit, onCheckout: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(padding).padding(18.dp)) {
         Text("Your Cart", fontSize = 25.sp, fontWeight = FontWeight.Bold, color = Ink)
@@ -188,18 +192,27 @@ private fun CartScreen(padding: PaddingValues, products: List<Product>, cart: Ma
             }
             HorizontalDivider()
         }
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = deliveryAddress,
+            onValueChange = onAddressChange,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Delivery address") },
+            placeholder = { Text("House, street, area, town, PIN code") },
+            minLines = 2
+        )
+        Spacer(Modifier.height(8.dp))
         Text("Total: ₹$total", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Ink)
         Text("Demo checkout only — no payment or real order is sent.", fontSize = 11.sp, color = Color.Gray)
         Spacer(Modifier.height(8.dp))
-        Button(onClick = onCheckout, enabled = lines.isNotEmpty(), modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Ink)) {
+        Button(onClick = onCheckout, enabled = lines.isNotEmpty() && deliveryAddress.isNotBlank(), modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Ink)) {
             Text("Place demo order", color = Gold)
         }
     }
 }
 
 @Composable
-private fun OrdersScreen(padding: PaddingValues, placed: Boolean) {
+private fun OrdersScreen(padding: PaddingValues, placed: Boolean, deliveryAddress: String) {
     Column(Modifier.fillMaxSize().padding(padding).padding(18.dp)) {
         Text("My Orders", fontSize = 25.sp, fontWeight = FontWeight.Bold, color = Ink)
         Spacer(Modifier.height(12.dp))
@@ -207,6 +220,7 @@ private fun OrdersScreen(padding: PaddingValues, placed: Boolean) {
             Column(Modifier.padding(16.dp)) {
                 Text("Demo order created", fontWeight = FontWeight.Bold, color = Green)
                 Text("Status: Awaiting shop confirmation")
+                Text("Delivery address: $deliveryAddress")
                 Text("Demo order status is saved on this device only.")
             }
         } else Text("No orders yet. Your demo orders will appear here.")
