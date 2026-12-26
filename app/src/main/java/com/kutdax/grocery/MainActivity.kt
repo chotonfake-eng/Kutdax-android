@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,13 +47,22 @@ fun KutdaxApp() {
         Product(7, "Rice", "Staples", 65, "1 kg", "🍚"),
         Product(8, "Eggs", "Dairy", 72, "6 pcs", "🥚")
     ) }
+    val context = LocalContext.current
     var category by remember { mutableStateOf("All") }
+    var searchQuery by remember { mutableStateOf("") }
     var screen by remember { mutableStateOf("Shop") }
-    var cart by remember { mutableStateOf(mapOf<Int, Int>()) }
+    var cart by remember { mutableStateOf(loadCart(context)) }
+    LaunchedEffect(cart) {
+        context.getSharedPreferences("kutdax_local", android.content.Context.MODE_PRIVATE)
+            .edit().putString("cart", cart.entries.joinToString(",") { "${it.key}:${it.value}" }).apply()
+    }
     var orderPlaced by remember { mutableStateOf(false) }
     var role by remember { mutableStateOf("Customer") }
     val categories = listOf("All", "Vegetables", "Fruits", "Dairy", "Bakery", "Staples")
-    val visible = products.filter { category == "All" || it.category == category }
+    val visible = products.filter {
+        (category == "All" || it.category == category) &&
+            (searchQuery.isBlank() || it.name.contains(searchQuery, ignoreCase = true))
+    }
     val total = products.sumOf { p -> p.price * (cart[p.id] ?: 0) }
     fun changeQty(id: Int, delta: Int) {
         val next = ((cart[id] ?: 0) + delta).coerceAtLeast(0)
@@ -76,7 +86,7 @@ fun KutdaxApp() {
             } }
         ) { padding ->
             when (screen) {
-                "Shop" -> ShopScreen(padding, categories, category, { category = it }, visible, cart, ::changeQty)
+                "Shop" -> ShopScreen(padding, categories, category, { category = it }, searchQuery, { searchQuery = it }, visible, cart, ::changeQty)
                 "Cart" -> CartScreen(padding, products, cart, total, ::changeQty) {
                     orderPlaced = true; cart = emptyMap(); screen = "Orders"
                 }
@@ -89,7 +99,7 @@ fun KutdaxApp() {
 
 @Composable
 private fun ShopScreen(padding: PaddingValues, categories: List<String>, selected: String, onCategory: (String) -> Unit,
-                       products: List<Product>, cart: Map<Int, Int>, onQty: (Int, Int) -> Unit) {
+                       searchQuery: String, onSearch: (String) -> Unit, products: List<Product>, cart: Map<Int, Int>, onQty: (Int, Int) -> Unit) {
     LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
         item {
             Spacer(Modifier.height(16.dp))
@@ -104,6 +114,15 @@ private fun ShopScreen(padding: PaddingValues, categories: List<String>, selecte
                 }
             }
             Spacer(Modifier.height(16.dp))
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearch,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Search groceries") },
+                placeholder = { Text("Search rice, milk, fruits...") }
+            )
+            Spacer(Modifier.height(12.dp))
             Text("Categories", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink)
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -113,6 +132,9 @@ private fun ShopScreen(padding: PaddingValues, categories: List<String>, selecte
                 categories.drop(3).forEach { c -> FilterChip(selected == c, { onCategory(c) }, label = { Text(c, fontSize = 11.sp) }) }
             }
             Spacer(Modifier.height(10.dp))
+        }
+        if (products.isEmpty()) {
+            item { Text("No matching products. Try another search.", color = Color.Gray, modifier = Modifier.padding(12.dp)) }
         }
         items(products) { p -> ProductRow(p, cart[p.id] ?: 0, onQty) }
         item { Spacer(Modifier.height(16.dp)) }
@@ -210,4 +232,18 @@ private fun DashboardScreen(padding: PaddingValues, role: String, onRole: (Strin
             }
         }
     }
+}
+
+private fun loadCart(context: android.content.Context): Map<Int, Int> {
+    val raw = context.getSharedPreferences("kutdax_local", android.content.Context.MODE_PRIVATE)
+        .getString("cart", "") ?: ""
+    if (raw.isBlank()) return emptyMap()
+    return raw.split(",").mapNotNull { item ->
+        val parts = item.split(":")
+        if (parts.size != 2) null else {
+            val id = parts[0].toIntOrNull()
+            val qty = parts[1].toIntOrNull()
+            if (id == null || qty == null || qty <= 0) null else id to qty
+        }
+    }.toMap()
 }
