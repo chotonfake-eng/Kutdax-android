@@ -20,13 +20,13 @@ export const placeOrder = onCall({ enforceAppCheck: true }, async (request) => {
   }
   const quantities = new Map<string, number>();
   for (const item of rawItems) {
-    if (!item || typeof item.productId !== "string" || item.productId.length > 128 ||
+    if (!item || typeof item.productId !== "string" || item.productId.trim().length < 1 || item.productId.length > 128 ||
         !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 50) {
       throw new HttpsError("invalid-argument", "Invalid basket item.");
     }
     const next = (quantities.get(item.productId) ?? 0) + item.quantity;
     if (next > 50) throw new HttpsError("invalid-argument", "Maximum quantity per product is 50.");
-    quantities.set(item.productId, next);
+    quantities.set(item.productId.trim(), next);
   }
 
   const orderRef = db.collection("orders").doc();
@@ -53,6 +53,9 @@ export const placeOrder = onCall({ enforceAppCheck: true }, async (request) => {
         throw new HttpsError("failed-precondition", "Price or stock changed. Refresh your basket.");
       }
       total += price * quantity;
+      if (!Number.isFinite(total) || !Number.isSafeInteger(Math.round(total * 100))) {
+        throw new HttpsError("failed-precondition", "Order total is outside the supported range.");
+      }
       items.push({ productId: snap.id, nameSnapshot: String(snap.get("name") ?? "Product"),
         quantity, unitPriceSnapshot: price });
       tx.update(productRefs[index], { stock: stock - quantity, updatedAt: FieldValue.serverTimestamp() });
@@ -95,18 +98,34 @@ export const updateOrderStatus = onCall({ enforceAppCheck: true }, async (reques
     // Restore reserved stock atomically when an order is cancelled before dispatch.
     if (nextStatus === "cancelled") {
       const orderItems = order.get("items") as Array<{ productId: string; quantity: number }> | undefined;
-      if (!Array.isArray(orderItems) || orderItems.length > 30) {
+      if (!Array.isArray(orderItems) || orderItems.length < 1 || orderItems.length > 30) {
         throw new HttpsError("failed-precondition", "Order items are invalid; contact support.");
       }
-      const productRefs = orderItems.map(item => db.collection("products").doc(String(item.productId)));
+      // Aggregate duplicate product IDs so malformed legacy orders cannot restore stock twice.
+      const restoreQuantities = new Map<string, number>();
+      for (const item of orderItems) {
+        if (!item || typeof item.productId !== "string" || item.productId.trim().length < 1 ||
+            item.productId.length > 128 || !Number.isInteger(item.quantity) ||
+            item.quantity < 1 || item.quantity > 50) {
+          throw new HttpsError("failed-precondition", "Order items are invalid; contact support.");
+        }
+        const productId = item.productId.trim();
+        const quantity = (restoreQuantities.get(productId) ?? 0) + item.quantity;
+        if (quantity > 50) {
+          throw new HttpsError("failed-precondition", "Order quantities are invalid; contact support.");
+        }
+        restoreQuantities.set(productId, quantity);
+      }
+      const productRefs = [...restoreQuantities.keys()].map(id => db.collection("products").doc(id));
       const productSnaps = await Promise.all(productRefs.map(ref => tx.get(ref)));
       productSnaps.forEach((product, index) => {
-        const quantity = orderItems[index].quantity;
+        const quantity = restoreQuantities.get(product.id)!;
         const stock = product.get("stock");
-        if (product.exists && Number.isInteger(quantity) && quantity > 0 &&
-            Number.isInteger(stock) && stock >= 0) {
-          tx.update(productRefs[index], { stock: stock + quantity, updatedAt: FieldValue.serverTimestamp() });
+        if (!product.exists || product.get("shopId") !== order.get("shopId") ||
+            !Number.isInteger(stock) || stock < 0 || !Number.isSafeInteger(stock + quantity)) {
+          throw new HttpsError("failed-precondition", "Inventory changed or is invalid; contact support.");
         }
+        tx.update(productRefs[index], { stock: stock + quantity, updatedAt: FieldValue.serverTimestamp() });
       });
     }
     tx.update(orderRef, { status: nextStatus, updatedAt: FieldValue.serverTimestamp(), updatedBy: uid });
