@@ -1,0 +1,61 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isAdmin() { return signedIn() && request.auth.token.admin == true; }
+    function isShopkeeper() { return signedIn() && request.auth.token.shopkeeper == true; }
+
+    match /users/{userId} {
+      allow create: if signedIn() && request.auth.uid == userId
+        && !request.resource.data.keys().hasAny(['role', 'admin', 'shopkeeper']);
+      allow read: if signedIn() && (request.auth.uid == userId || isAdmin());
+      allow update: if signedIn() && request.auth.uid == userId
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['displayName', 'phone', 'updatedAt']);
+      allow delete: if isAdmin();
+    }
+
+    match /shops/{shopId} {
+      allow read: if resource.data.status == 'approved' || isAdmin()
+        || (isShopkeeper() && request.auth.token.shopId == shopId);
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (isShopkeeper() && request.auth.token.shopId == shopId
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['name', 'description', 'phone', 'address', 'location', 'openingHours', 'updatedAt']));
+    }
+
+    match /products/{productId} {
+      allow read: if resource.data.active == true || isAdmin()
+        || (isShopkeeper() && request.auth.token.shopId == resource.data.shopId);
+      allow create: if isShopkeeper()
+        && request.resource.data.shopId == request.auth.token.shopId
+        && request.resource.data.active == false;
+      allow update: if isAdmin()
+        || (isShopkeeper() && resource.data.shopId == request.auth.token.shopId
+          && request.resource.data.shopId == resource.data.shopId
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['name', 'description', 'price', 'category', 'imageUrl', 'stock', 'active', 'updatedAt']));
+      allow delete: if isAdmin()
+        || (isShopkeeper() && resource.data.shopId == request.auth.token.shopId);
+    }
+
+    match /orders/{orderId} {
+      allow create: if signedIn()
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.status == 'placed'
+        && request.resource.data.keys().hasOnly(['customerId', 'shopId', 'items', 'total', 'deliveryAddress', 'status', 'createdAt']);
+      allow read: if signedIn() && (resource.data.customerId == request.auth.uid
+        || isAdmin()
+        || (isShopkeeper() && resource.data.shopId == request.auth.token.shopId));
+      allow update: if isAdmin()
+        || (isShopkeeper() && resource.data.shopId == request.auth.token.shopId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']));
+      allow delete: if isAdmin();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
