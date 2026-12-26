@@ -20,31 +20,17 @@ service cloud.firestore {
         || (isShopkeeper() && request.auth.token.shopId == shopId);
       allow create, delete: if isAdmin();
       allow update: if isAdmin()
-        || (isShopkeeper() && request.auth.token.shopId == shopId
-          && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['name', 'description', 'phone', 'address', 'location', 'openingHours', 'updatedAt']));
-    }
-
-    match /products/{productId} {
-      allow read: if resource.data.active == true || isAdmin()
-        || (isShopkeeper() && request.auth.token.shopId == resource.data.shopId);
-      allow create: if isShopkeeper()
-        && request.resource.data.shopId == request.auth.token.shopId
-        && request.resource.data.active == false;
-      allow update: if isAdmin()
         || (isShopkeeper() && resource.data.shopId == request.auth.token.shopId
           && request.resource.data.shopId == resource.data.shopId
           && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['name', 'description', 'price', 'category', 'imageUrl', 'stock', 'active', 'updatedAt']));
+            .hasOnly(['name', 'description', 'price', 'category', 'imageUrl', 'stock', 'updatedAt']));
       allow delete: if isAdmin()
         || (isShopkeeper() && resource.data.shopId == request.auth.token.shopId);
     }
 
     match /orders/{orderId} {
-      allow create: if signedIn()
-        && request.resource.data.customerId == request.auth.uid
-        && request.resource.data.status == 'placed'
-        && request.resource.data.keys().hasOnly(['customerId', 'shopId', 'items', 'total', 'deliveryAddress', 'status', 'createdAt']);
+      // Orders are created only by the trusted placeOrder Cloud Function (Admin SDK).
+      allow create: if false;
       allow read: if signedIn() && (resource.data.customerId == request.auth.uid
         || isAdmin()
         || (isShopkeeper() && resource.data.shopId == request.auth.token.shopId));
