@@ -4,6 +4,9 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function isAdmin() { return signedIn() && request.auth.token.admin == true; }
     function isShopkeeper() { return signedIn() && request.auth.token.shopkeeper == true; }
+    function ownsShop(shopId) {
+      return isShopkeeper() && request.auth.token.shopId == shopId;
+    }
 
     match /users/{userId} {
       allow create: if signedIn() && request.auth.uid == userId
@@ -16,28 +19,33 @@ service cloud.firestore {
     }
 
     match /shops/{shopId} {
-      allow read: if resource.data.status == 'approved' || isAdmin()
-        || (isShopkeeper() && request.auth.token.shopId == shopId);
+      allow read: if resource.data.status == 'approved' || isAdmin() || ownsShop(shopId);
       allow create, delete: if isAdmin();
       allow update: if isAdmin()
-        || (isShopkeeper() && resource.data.shopId == request.auth.token.shopId
+        || (ownsShop(shopId)
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['name', 'description', 'phone', 'address', 'location', 'openingHours', 'updatedAt']));
+    }
+
+    match /products/{productId} {
+      allow read: if resource.data.active == true || isAdmin() || ownsShop(resource.data.shopId);
+      allow create: if ownsShop(request.resource.data.shopId)
+        && request.resource.data.active == false;
+      allow update: if isAdmin()
+        || (ownsShop(resource.data.shopId)
           && request.resource.data.shopId == resource.data.shopId
           && request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(['name', 'description', 'price', 'category', 'imageUrl', 'stock', 'updatedAt']));
-      allow delete: if isAdmin()
-        || (isShopkeeper() && resource.data.shopId == request.auth.token.shopId);
+      allow delete: if isAdmin() || ownsShop(resource.data.shopId);
     }
 
     match /orders/{orderId} {
       // Orders are created only by the trusted placeOrder Cloud Function (Admin SDK).
       allow create: if false;
       allow read: if signedIn() && (resource.data.customerId == request.auth.uid
-        || isAdmin()
-        || (isShopkeeper() && resource.data.shopId == request.auth.token.shopId));
-      allow update: if isAdmin()
-        || (isShopkeeper() && resource.data.shopId == request.auth.token.shopId
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']));
-      allow delete: if isAdmin();
+        || isAdmin() || ownsShop(resource.data.shopId));
+      // Status changes are made by the trusted updateOrderStatus Cloud Function.
+      allow update, delete: if false;
     }
 
     match /{document=**} {
