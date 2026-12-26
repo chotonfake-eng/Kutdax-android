@@ -56,7 +56,11 @@ fun KutdaxApp() {
         context.getSharedPreferences("kutdax_local", android.content.Context.MODE_PRIVATE)
             .edit().putString("cart", cart.entries.joinToString(",") { "${it.key}:${it.value}" }).apply()
     }
-    var orderPlaced by remember { mutableStateOf(false) }
+    var orderPlaced by remember { mutableStateOf(context.getSharedPreferences("kutdax_local", android.content.Context.MODE_PRIVATE).getBoolean("order_placed", false)) }
+    LaunchedEffect(orderPlaced) {
+        context.getSharedPreferences("kutdax_local", android.content.Context.MODE_PRIVATE)
+            .edit().putBoolean("order_placed", orderPlaced).apply()
+    }
     var role by remember { mutableStateOf("Customer") }
     val categories = listOf("All", "Vegetables", "Fruits", "Dairy", "Bakery", "Staples")
     val visible = products.filter {
@@ -203,7 +207,7 @@ private fun OrdersScreen(padding: PaddingValues, placed: Boolean) {
             Column(Modifier.padding(16.dp)) {
                 Text("Demo order created", fontWeight = FontWeight.Bold, color = Green)
                 Text("Status: Awaiting shop confirmation")
-                Text("This order is stored only for this app session.")
+                Text("Demo order status is saved on this device only.")
             }
         } else Text("No orders yet. Your demo orders will appear here.")
     }
