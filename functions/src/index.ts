@@ -10,7 +10,7 @@ type RequestedItem = { productId: string; quantity: number };
 export const placeOrder = onCall({ enforceAppCheck: true }, async (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in.");
   const customerId = request.auth.uid;
-  const shopId = String(request.data?.shopId ?? "");
+  const shopId = String(request.data?.shopId ?? "").trim();
   const address = String(request.data?.deliveryAddress ?? "").trim();
   const rawItems = request.data?.items as RequestedItem[] | undefined;
 
@@ -20,21 +20,22 @@ export const placeOrder = onCall({ enforceAppCheck: true }, async (request) => {
   }
   const quantities = new Map<string, number>();
   for (const item of rawItems) {
-    if (!item || typeof item.productId !== "string" ||
+    if (!item || typeof item.productId !== "string" || item.productId.length > 128 ||
         !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 50) {
       throw new HttpsError("invalid-argument", "Invalid basket item.");
     }
-    quantities.set(item.productId, (quantities.get(item.productId) ?? 0) + item.quantity);
+    const next = (quantities.get(item.productId) ?? 0) + item.quantity;
+    if (next > 50) throw new HttpsError("invalid-argument", "Maximum quantity per product is 50.");
+    quantities.set(item.productId, next);
   }
 
   const orderRef = db.collection("orders").doc();
-  const result = await db.runTransaction(async (tx) => {
+  return db.runTransaction(async (tx) => {
     const shopRef = db.collection("shops").doc(shopId);
     const shopSnap = await tx.get(shopRef);
     if (!shopSnap.exists || shopSnap.get("status") !== "approved") {
       throw new HttpsError("failed-precondition", "This shop is not available.");
     }
-
     const productRefs = [...quantities.keys()].map(id => db.collection("products").doc(id));
     const productSnaps = await Promise.all(productRefs.map(ref => tx.get(ref)));
     let total = 0;
@@ -61,34 +62,54 @@ export const placeOrder = onCall({ enforceAppCheck: true }, async (request) => {
       status: "placed", createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
     return { orderId: orderRef.id, total };
   });
-  return result;
 });
 
 export const updateOrderStatus = onCall({ enforceAppCheck: true }, async (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in.");
-  const orderId = String(request.data?.orderId ?? "");
+  const orderId = String(request.data?.orderId ?? "").trim();
   const nextStatus = String(request.data?.status ?? "");
   const allowed = ["accepted", "preparing", "out_for_delivery", "delivered", "cancelled"];
   if (!orderId || !allowed.includes(nextStatus)) throw new HttpsError("invalid-argument", "Invalid order update.");
 
   const uid = request.auth.uid;
   const claims = request.auth.token;
-  const ref = db.collection("orders").doc(orderId);
+  const orderRef = db.collection("orders").doc(orderId);
   await db.runTransaction(async tx => {
-    const snap = await tx.get(ref);
-    if (!snap.exists) throw new HttpsError("not-found", "Order not found.");
+    const order = await tx.get(orderRef);
+    if (!order.exists) throw new HttpsError("not-found", "Order not found.");
     const isAdmin = claims.admin === true;
-    const isAssignedShopkeeper = claims.shopkeeper === true && claims.shopId === snap.get("shopId");
+    const isAssignedShopkeeper = claims.shopkeeper === true && claims.shopId === order.get("shopId");
     if (!isAdmin && !isAssignedShopkeeper) throw new HttpsError("permission-denied", "Not allowed.");
-    const current = snap.get("status");
+
+    const current = String(order.get("status") ?? "");
     const transitions: Record<string, string[]> = {
-      placed: ["accepted", "cancelled"], accepted: ["preparing", "cancelled"],
-      preparing: ["out_for_delivery", "cancelled"], out_for_delivery: ["delivered"]
+      placed: ["accepted", "cancelled"],
+      accepted: ["preparing", "cancelled"],
+      preparing: ["out_for_delivery", "cancelled"],
+      out_for_delivery: ["delivered"]
     };
     if (!(transitions[current] ?? []).includes(nextStatus)) {
       throw new HttpsError("failed-precondition", "That status transition is not allowed.");
     }
-    tx.update(ref, { status: nextStatus, updatedAt: FieldValue.serverTimestamp(), updatedBy: uid });
+
+    // Restore reserved stock atomically when an order is cancelled before dispatch.
+    if (nextStatus === "cancelled") {
+      const orderItems = order.get("items") as Array<{ productId: string; quantity: number }> | undefined;
+      if (!Array.isArray(orderItems) || orderItems.length > 30) {
+        throw new HttpsError("failed-precondition", "Order items are invalid; contact support.");
+      }
+      const productRefs = orderItems.map(item => db.collection("products").doc(String(item.productId)));
+      const productSnaps = await Promise.all(productRefs.map(ref => tx.get(ref)));
+      productSnaps.forEach((product, index) => {
+        const quantity = orderItems[index].quantity;
+        const stock = product.get("stock");
+        if (product.exists && Number.isInteger(quantity) && quantity > 0 &&
+            Number.isInteger(stock) && stock >= 0) {
+          tx.update(productRefs[index], { stock: stock + quantity, updatedAt: FieldValue.serverTimestamp() });
+        }
+      });
+    }
+    tx.update(orderRef, { status: nextStatus, updatedAt: FieldValue.serverTimestamp(), updatedBy: uid });
   });
   return { success: true };
 });
