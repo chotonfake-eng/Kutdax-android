@@ -16,3 +16,9 @@ Open this repository in Android Studio (Giraffe or newer), allow Gradle sync, th
 
 ## Important limitations
 This is a local prototype, not a production ordering service. It does not yet have user authentication, a cloud database, verified shop accounts, live multi-shop inventory, nearby-shop fallback, delivery dispatch, live tracking, notifications, or payment processing. Cart, delivery address and demo order status are stored only on this device and are not shared with shopkeepers. Prices and products are sample data. Do not use it to accept real customer orders or payments yet.
+
+
+## Cloud backend preparation
+- `firestore.rules` contains a restrictive Firestore rules starter using trusted Firebase custom claims for shopkeeper/admin permissions.
+- `docs/FIREBASE_BACKEND_SETUP.md` documents the proposed collections, order lifecycle, nearby-shop fallback, and Firebase setup steps.
+- These files are preparation only. Firebase is not connected, and live login, cloud orders, shop inventory sync, notifications, and tracking are not active until a Firebase project is configured and the Android client/server functions are implemented and tested.
